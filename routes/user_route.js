@@ -13,7 +13,7 @@ const {
   uploadProfilePicture,
 } = require("../controllers/user_controller");
 
-router.post("/upload", upload.single("profilePicture"), uploadProfilePicture);
+router.post("/upload",protect, upload.uploadImage.single("profilePicture"), uploadProfilePicture);
 
 router.post("/signup", createUser);
 router.get("/", protect, getAllUsers); // Protected - prevents user enumeration

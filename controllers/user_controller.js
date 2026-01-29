@@ -80,7 +80,7 @@ exports.loginUser = asyncHandler(async (req, res, next) => {
     token,
     data: userResponse,
   });
-});
+}); 
 
 // @desc    Get all students
 // @route   GET /api/students
@@ -199,21 +199,30 @@ exports.deleteUser = asyncHandler(async (req, res) => {
 
 exports.uploadProfilePicture = asyncHandler(async (req, res, next) => {
   if (!req.file) {
-    return res.status(400).send({ message: "Please upload a file" });
+    return res.status(400).json({ success: false, message: "Please upload a file" });
   }
 
-  // Check for the file size and send an error message
+  // Optional: check for file size
   if (req.file.size > process.env.MAX_FILE_UPLOAD) {
-    return res.status(400).send({
+    return res.status(400).json({
+      success: false,
       message: `Please upload an image less than ${process.env.MAX_FILE_UPLOAD} bytes`,
     });
   }
 
+  // Update the user document in MongoDB
+  const updatedUser = await User.findByIdAndUpdate(
+    req.user.id,                  // make sure your auth middleware sets req.user
+    { profilePicture: req.file.filename }, // save the new filename
+    { new: true }
+  );
+
   res.status(200).json({
     success: true,
-    data: req.file.filename,
+    data: updatedUser.profilePicture, // return new filename
   });
 });
+
 
 // Get token from model , create cookie and send response
 const sendTokenResponse = (Student, statusCode, res) => {

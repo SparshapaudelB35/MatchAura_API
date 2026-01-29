@@ -105,7 +105,7 @@ app.use(express.static(path.join(__dirname, "public"))); // Serve static files
 
 
 const userRoutes = require("./routes/user_route");
-app.use("/api/user/login", authLimiter);
+app.use("/api/users/login", authLimiter);
 app.use("/api/users", userRoutes);
 
 
