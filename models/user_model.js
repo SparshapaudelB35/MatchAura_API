@@ -41,6 +41,46 @@ const userSchema = new mongoose.Schema({
     default: "default-profile.png",
     trim: true,
   },
+  bio: {
+    type: String,
+    default: "",
+    trim: true,
+  },
+  gender: {
+    type: String,
+    enum: ["Male", "Female", "Others", ""],
+    default: "",
+  },
+  interests: {
+    type: [String],
+    default: [],
+  },
+  galleryImages: {
+    type: [String],
+    default: [],
+  },
+  likedUsers: [
+    {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+    },
+  ],
+  likesReceived: [
+    {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+    },
+  ],
+  swipedUsers: [
+    {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+    },
+  ],
+  birthDate: {
+    type: Date,
+    default: null,
+  },
   profileSetupCompleted: {
     type: Boolean,
     default: false,
@@ -52,9 +92,9 @@ const userSchema = new mongoose.Schema({
 });
 
 // Encrypt password using bcrypt before saving
-userSchema.pre("save", async function (next) {
+userSchema.pre("save", async function () {
   if (!this.isModified("password")) {
-    next();
+    return;
   }
   const salt = await bcrypt.genSalt(10);
   this.password = await bcrypt.hash(this.password, salt);

@@ -19,12 +19,19 @@ dotenv.config({ path: "./config/config.env" });
 connectDB();
 
 // Rate limiting
+const apiRateLimitWindowMs = Number(process.env.API_RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000;
+const apiRateLimitMax =
+  Number(process.env.API_RATE_LIMIT_MAX) ||
+  (process.env.NODE_ENV === "production" ? 600 : 3000);
+
 const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // Limit each IP to 100 requests per windowMs
+  windowMs: apiRateLimitWindowMs,
+  max: apiRateLimitMax,
   message: "Too many requests from this IP, please try again later.",
   standardHeaders: true, // Return rate limit info in the `RateLimit-*` headers
   legacyHeaders: false, // Disable the `X-RateLimit-*` headers
+  // Limit only API routes; don't throttle static images.
+  skip: (req) => !req.path.startsWith("/api/"),
 });
 
 // Rate limiter for auth routes (stricter)

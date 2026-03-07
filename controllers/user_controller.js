@@ -1,5 +1,6 @@
 const asyncHandler = require("../middleware/async");
 const User = require("../models/user_model");
+const Message = require("../models/message_model");
 const mongoose = require("mongoose");
 const path = require("path");
 const fs = require("fs");
@@ -126,6 +127,11 @@ exports.updateUser = asyncHandler(async (req, res) => {
     password,
     phoneNumber,
     profilePicture,
+    bio,
+    gender,
+    interests,
+    galleryImages,
+    birthDate,
     profileSetupCompleted,
   } = req.body;
 
@@ -142,12 +148,25 @@ exports.updateUser = asyncHandler(async (req, res) => {
     });
   }
 
+  const nextProfileSetupCompleted =
+    typeof profileSetupCompleted === "boolean"
+      ? profileSetupCompleted
+      : user.profileSetupCompleted;
+
   // Update the user fields
   user.name = name || fullName || user.name;
   user.email = email || user.email;
   user.username = username || user.username;
   user.phoneNumber = phoneNumber ?? user.phoneNumber;
-  user.profilePicture = profilePicture || user.profilePicture;
+  // Persist profile picture only after profile setup is completed.
+  if (profilePicture && nextProfileSetupCompleted) {
+    user.profilePicture = profilePicture;
+  }
+  user.bio = typeof bio === "string" ? bio : user.bio;
+  user.gender = typeof gender === "string" ? gender : user.gender;
+  user.interests = Array.isArray(interests) ? interests : user.interests;
+  user.galleryImages = Array.isArray(galleryImages) ? galleryImages : user.galleryImages;
+  user.birthDate = birthDate ? new Date(birthDate) : user.birthDate;
   if (typeof profileSetupCompleted === "boolean") {
     user.profileSetupCompleted = profileSetupCompleted;
   }
@@ -183,26 +202,48 @@ exports.deleteUser = asyncHandler(async (req, res) => {
     });
   }
 
-  // Remove the user's profile picture if it exists
-  if (
-    user.profilePicture &&
-    user.profilePicture !== "default-profile.png"
-  ) {
-    const profilePicturePath = path.join(
-      __dirname,
-      "../public/profile_pictures",
-      user.profilePicture
-    );
-    if (fs.existsSync(profilePicturePath)) {
-      fs.unlinkSync(profilePicturePath);
+  const userId = user._id;
+
+  // Delete all user-uploaded images linked to this account.
+  const filesToDelete = new Set();
+  if (user.profilePicture && user.profilePicture !== "default-profile.png") {
+    filesToDelete.add(user.profilePicture);
+  }
+  (user.galleryImages || []).forEach((fileName) => {
+    if (fileName && fileName !== "default-profile.png") {
+      filesToDelete.add(fileName);
+    }
+  });
+
+  for (const fileName of filesToDelete) {
+    const filePath = path.join(__dirname, "../public/profile_pictures", fileName);
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
     }
   }
 
-  await User.findByIdAndDelete(req.params.id);
+  // Remove user references from other users and delete related messages.
+  await Promise.all([
+    Message.deleteMany({
+      $or: [{ sender: userId }, { receiver: userId }],
+    }),
+    User.updateMany(
+      { _id: { $ne: userId } },
+      {
+        $pull: {
+          likedUsers: userId,
+          likesReceived: userId,
+          swipedUsers: userId,
+        },
+      }
+    ),
+  ]);
+
+  await User.findByIdAndDelete(userId);
 
   res.status(200).json({
     success: true,
-    message: "User deleted successfully",
+    message: "Account deleted successfully",
   });
 });
 
@@ -223,16 +264,370 @@ exports.uploadProfilePicture = asyncHandler(async (req, res, next) => {
     });
   }
 
-  // Update the user document in MongoDB
-  const updatedUser = await User.findByIdAndUpdate(
-    req.user.id,                  // make sure your auth middleware sets req.user
-    { profilePicture: req.file.filename }, // save the new filename
-    { new: true }
-  );
+  res.status(200).json({
+    success: true,
+    data: req.file.filename, // return uploaded filename; persist later on profile completion
+  });
+});
+
+// @desc    Like a user (swipe right)
+// @route   POST /api/users/:id/like
+// @access  Private
+exports.likeUser = asyncHandler(async (req, res) => {
+  const targetUserId = req.params.id;
+  const myUserId = req.user._id.toString();
+
+  if (!mongoose.Types.ObjectId.isValid(targetUserId)) {
+    return res.status(400).json({ message: "Invalid user ID" });
+  }
+
+  if (targetUserId === myUserId) {
+    return res.status(400).json({ message: "You cannot like yourself" });
+  }
+
+  const [targetUser, currentUser] = await Promise.all([
+    User.findById(targetUserId),
+    User.findById(myUserId),
+  ]);
+
+  if (!targetUser || !currentUser) {
+    return res.status(404).json({ message: "User not found" });
+  }
+
+  if (!targetUser.likesReceived.some((id) => id.toString() === myUserId)) {
+    targetUser.likesReceived.push(currentUser._id);
+  }
+
+  if (!currentUser.likedUsers.some((id) => id.toString() === targetUserId)) {
+    currentUser.likedUsers.push(targetUser._id);
+  }
+  if (!currentUser.swipedUsers.some((id) => id.toString() === targetUserId)) {
+    currentUser.swipedUsers.push(targetUser._id);
+  }
+
+  await Promise.all([targetUser.save(), currentUser.save()]);
 
   res.status(200).json({
     success: true,
-    data: updatedUser.profilePicture, // return new filename
+    message: "User liked successfully",
+  });
+});
+
+// @desc    Pass a user (swipe up/left)
+// @route   POST /api/users/:id/pass
+// @access  Private
+exports.passUser = asyncHandler(async (req, res) => {
+  const targetUserId = req.params.id;
+  const myUserId = req.user._id.toString();
+
+  if (!mongoose.Types.ObjectId.isValid(targetUserId)) {
+    return res.status(400).json({ message: "Invalid user ID" });
+  }
+
+  if (targetUserId === myUserId) {
+    return res.status(400).json({ message: "You cannot pass yourself" });
+  }
+
+  const currentUser = await User.findById(myUserId);
+  if (!currentUser) {
+    return res.status(404).json({ message: "User not found" });
+  }
+
+  if (!currentUser.swipedUsers.some((id) => id.toString() === targetUserId)) {
+    currentUser.swipedUsers.push(targetUserId);
+    await currentUser.save();
+  }
+
+  res.status(200).json({
+    success: true,
+    message: "User passed successfully",
+  });
+});
+
+// @desc    Get users who liked me
+// @route   GET /api/users/me/likes
+// @access  Private
+exports.getMyLikes = asyncHandler(async (req, res) => {
+  const me = await User.findById(req.user._id).select("likesReceived");
+  if (!me) {
+    return res.status(404).json({ message: "User not found" });
+  }
+
+  const users = await User.find({
+    _id: { $in: me.likesReceived },
+    profileSetupCompleted: true,
+  }).select("name profilePicture birthDate bio galleryImages gender interests");
+
+  res.status(200).json({
+    success: true,
+    count: users.length,
+    data: users,
+  });
+});
+
+// @desc    Get mutual matches (both users liked each other)
+// @route   GET /api/users/me/matches
+// @access  Private
+exports.getMyMatches = asyncHandler(async (req, res) => {
+  const me = await User.findById(req.user._id).select("likesReceived likedUsers");
+  if (!me) {
+    return res.status(404).json({ message: "User not found" });
+  }
+
+  const likesReceivedSet = new Set(me.likesReceived.map((id) => id.toString()));
+  const matchedIds = me.likedUsers
+    .map((id) => id.toString())
+    .filter((id) => likesReceivedSet.has(id));
+
+  const users = await User.find({
+    _id: { $in: matchedIds },
+    profileSetupCompleted: true,
+  }).select("name profilePicture birthDate bio galleryImages gender interests");
+
+  res.status(200).json({
+    success: true,
+    count: users.length,
+    data: users,
+  });
+});
+
+// @desc    Get my conversations list (last message per matched user)
+// @route   GET /api/users/me/conversations
+// @access  Private
+exports.getMyConversations = asyncHandler(async (req, res) => {
+  const myUserId = req.user._id.toString();
+
+  const me = await User.findById(myUserId).select("likesReceived likedUsers");
+  if (!me) {
+    return res.status(404).json({ message: "User not found" });
+  }
+
+  const likesReceivedSet = new Set(me.likesReceived.map((id) => id.toString()));
+  const matchedIds = me.likedUsers
+    .map((id) => id.toString())
+    .filter((id) => likesReceivedSet.has(id));
+
+  if (matchedIds.length === 0) {
+    return res.status(200).json({
+      success: true,
+      count: 0,
+      data: [],
+    });
+  }
+
+  const lastMessages = await Message.aggregate([
+    {
+      $match: {
+        $or: [
+          { sender: new mongoose.Types.ObjectId(myUserId) },
+          { receiver: new mongoose.Types.ObjectId(myUserId) },
+        ],
+      },
+    },
+    { $sort: { createdAt: -1 } },
+    {
+      $project: {
+        sender: 1,
+        receiver: 1,
+        text: 1,
+        createdAt: 1,
+        otherUser: {
+          $cond: [
+            { $eq: ["$sender", new mongoose.Types.ObjectId(myUserId)] },
+            "$receiver",
+            "$sender",
+          ],
+        },
+      },
+    },
+    {
+      $group: {
+        _id: "$otherUser",
+        lastMessage: { $first: "$text" },
+        lastMessageAt: { $first: "$createdAt" },
+      },
+    },
+  ]);
+
+  const unreadBySender = await Message.aggregate([
+    {
+      $match: {
+        receiver: new mongoose.Types.ObjectId(myUserId),
+        isRead: false,
+      },
+    },
+    {
+      $group: {
+        _id: "$sender",
+        unreadCount: { $sum: 1 },
+      },
+    },
+  ]);
+
+  const matchedUsers = await User.find({
+    _id: { $in: matchedIds },
+    profileSetupCompleted: true,
+  }).select("name profilePicture birthDate bio galleryImages gender interests");
+
+  const lastByUserId = new Map(
+    lastMessages.map((item) => [item._id.toString(), item])
+  );
+  const unreadByUserId = new Map(
+    unreadBySender.map((item) => [item._id.toString(), item.unreadCount || 0])
+  );
+
+  const data = matchedUsers
+    .map((user) => {
+      const msg = lastByUserId.get(user._id.toString());
+      return {
+        _id: user._id,
+        name: user.name,
+        profilePicture: user.profilePicture,
+        birthDate: user.birthDate,
+        bio: user.bio,
+        galleryImages: user.galleryImages,
+        gender: user.gender,
+        interests: user.interests,
+        lastMessage: msg?.lastMessage || "",
+        lastMessageAt: msg?.lastMessageAt || null,
+        unreadCount: unreadByUserId.get(user._id.toString()) || 0,
+      };
+    })
+    .sort((a, b) => {
+      const aTime = a.lastMessageAt ? new Date(a.lastMessageAt).getTime() : 0;
+      const bTime = b.lastMessageAt ? new Date(b.lastMessageAt).getTime() : 0;
+      return bTime - aTime;
+    });
+
+  res.status(200).json({
+    success: true,
+    count: data.length,
+    data,
+  });
+});
+
+// @desc    Get conversation messages with a matched user
+// @route   GET /api/users/:id/messages
+// @access  Private
+exports.getConversationWithUser = asyncHandler(async (req, res) => {
+  const targetUserId = req.params.id;
+  const myUserId = req.user._id.toString();
+
+  if (!mongoose.Types.ObjectId.isValid(targetUserId)) {
+    return res.status(400).json({ message: "Invalid user ID" });
+  }
+
+  if (targetUserId === myUserId) {
+    return res.status(400).json({ message: "Invalid conversation user" });
+  }
+
+  const [me, targetUser] = await Promise.all([
+    User.findById(myUserId).select("likedUsers likesReceived"),
+    User.findById(targetUserId).select("_id"),
+  ]);
+
+  if (!me || !targetUser) {
+    return res.status(404).json({ message: "User not found" });
+  }
+
+  const iLikeTarget = me.likedUsers.some((id) => id.toString() === targetUserId);
+  const targetLikesMe = me.likesReceived.some((id) => id.toString() === targetUserId);
+
+  if (!iLikeTarget || !targetLikesMe) {
+    return res.status(403).json({ message: "You can only chat with matches" });
+  }
+
+  // Mark incoming unread messages as read when conversation is opened.
+  await Message.updateMany(
+    {
+      sender: targetUserId,
+      receiver: myUserId,
+      isRead: false,
+    },
+    {
+      $set: { isRead: true, readAt: new Date() },
+    }
+  );
+
+  const messages = await Message.find({
+    $or: [
+      { sender: myUserId, receiver: targetUserId },
+      { sender: targetUserId, receiver: myUserId },
+    ],
+  })
+    .sort({ createdAt: 1 })
+    .select("sender receiver text createdAt isRead readAt");
+
+  res.status(200).json({
+    success: true,
+    count: messages.length,
+    data: messages,
+  });
+});
+
+// @desc    Send a message to a matched user
+// @route   POST /api/users/:id/messages
+// @access  Private
+exports.sendMessageToUser = asyncHandler(async (req, res) => {
+  const targetUserId = req.params.id;
+  const myUserId = req.user._id.toString();
+  const text = (req.body?.text || "").trim();
+
+  if (!mongoose.Types.ObjectId.isValid(targetUserId)) {
+    return res.status(400).json({ message: "Invalid user ID" });
+  }
+
+  if (targetUserId === myUserId) {
+    return res.status(400).json({ message: "Invalid conversation user" });
+  }
+
+  if (!text) {
+    return res.status(400).json({ message: "Message text is required" });
+  }
+
+  const [me, targetUser] = await Promise.all([
+    User.findById(myUserId).select("likedUsers likesReceived"),
+    User.findById(targetUserId).select("_id"),
+  ]);
+
+  if (!me || !targetUser) {
+    return res.status(404).json({ message: "User not found" });
+  }
+
+  const iLikeTarget = me.likedUsers.some((id) => id.toString() === targetUserId);
+  const targetLikesMe = me.likesReceived.some((id) => id.toString() === targetUserId);
+
+  if (!iLikeTarget || !targetLikesMe) {
+    return res.status(403).json({ message: "You can only chat with matches" });
+  }
+
+  const message = await Message.create({
+    sender: myUserId,
+    receiver: targetUserId,
+    text,
+    isRead: false,
+  });
+
+  res.status(201).json({
+    success: true,
+    data: message,
+  });
+});
+
+// @desc    Get total unread messages count for current user
+// @route   GET /api/users/me/messages/unread-count
+// @access  Private
+exports.getUnreadMessageCount = asyncHandler(async (req, res) => {
+  const myUserId = req.user._id.toString();
+
+  const unreadCount = await Message.countDocuments({
+    receiver: myUserId,
+    isRead: false,
+  });
+
+  res.status(200).json({
+    success: true,
+    data: { unreadCount },
   });
 });
 
