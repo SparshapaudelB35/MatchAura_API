@@ -49,27 +49,36 @@ app.use((req, res, next) => {
     "password",
   ];
 
-  const sanitize = (obj, parentKey = "") => {
-    if (obj && typeof obj === "object") {
-      for (const key in obj) {
-        // Skip sanitization for specific fields
-        if (skipFields.includes(key)) {
-          continue;
-        }
+  const sanitize = (obj) => {
+    if (Array.isArray(obj)) {
+      return obj.map((item) => sanitize(item));
+    }
 
-        if (typeof obj[key] === "string") {
-          // Prevent NoSQL injection - Remove $ from strings (but keep .)
-          obj[key] = obj[key].replace(/\$/g, "");
+    if (!obj || typeof obj !== "object") {
+      return obj;
+    }
 
-          // Prevent XSS attacks - Only escape HTML in text fields, not emails/URLs
-          if (!obj[key].includes("@") && !obj[key].startsWith("http")) {
-            obj[key] = obj[key].replace(/</g, "&lt;").replace(/>/g, "&gt;");
-          }
-        } else if (typeof obj[key] === "object") {
-          sanitize(obj[key], key);
+    for (const key of Object.keys(obj)) {
+      // Block NoSQL operator/path injection keys.
+      if (key.startsWith("$") || key.includes(".")) {
+        delete obj[key];
+        continue;
+      }
+
+      if (skipFields.includes(key)) {
+        continue;
+      }
+
+      if (typeof obj[key] === "string") {
+        // Prevent XSS attacks in text fields.
+        if (!obj[key].includes("@") && !obj[key].startsWith("http")) {
+          obj[key] = obj[key].replace(/</g, "&lt;").replace(/>/g, "&gt;");
         }
+      } else if (typeof obj[key] === "object") {
+        obj[key] = sanitize(obj[key]);
       }
     }
+
     return obj;
   };
 

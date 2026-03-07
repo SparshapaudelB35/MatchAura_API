@@ -20,6 +20,6 @@ router.get("/", protect, getAllUsers); // Protected - prevents user enumeration
 router.post("/login", loginUser);
 router.put("/:id", protect, updateUser);
 router.delete("/:id", protect, deleteUser);
-router.get("/:id", getUserById);
+router.get("/:id", protect, getUserById);
 
 module.exports = router;

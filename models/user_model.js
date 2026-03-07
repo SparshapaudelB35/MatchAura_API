@@ -33,13 +33,17 @@ const userSchema = new mongoose.Schema({
   },
   phoneNumber: {
     type: String,
-    required: true,
+    required: false,
     trim: true,
   },
   profilePicture: {
     type: String,
     default: "default-profile.png",
     trim: true,
+  },
+  profileSetupCompleted: {
+    type: Boolean,
+    default: false,
   },
   createdAt: {
     type: Date,

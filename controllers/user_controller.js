@@ -1,5 +1,6 @@
 const asyncHandler = require("../middleware/async");
 const User = require("../models/user_model");
+const mongoose = require("mongoose");
 const path = require("path");
 const fs = require("fs");
 
@@ -117,7 +118,16 @@ exports.getUserById = asyncHandler(async (req, res, next) => {
 // @access  Private
 
 exports.updateUser = asyncHandler(async (req, res) => {
-  const { name, email, username, password, phoneNumber, profilePicture } = req.body;
+  const {
+    name,
+    fullName,
+    email,
+    username,
+    password,
+    phoneNumber,
+    profilePicture,
+    profileSetupCompleted,
+  } = req.body;
 
   const user = await User.findById(req.params.id);
 
@@ -133,11 +143,14 @@ exports.updateUser = asyncHandler(async (req, res) => {
   }
 
   // Update the user fields
-  user.name = name || user.name;
+  user.name = name || fullName || user.name;
   user.email = email || user.email;
   user.username = username || user.username;
-  user.phoneNumber = phoneNumber || user.phoneNumber;
+  user.phoneNumber = phoneNumber ?? user.phoneNumber;
   user.profilePicture = profilePicture || user.profilePicture;
+  if (typeof profileSetupCompleted === "boolean") {
+    user.profileSetupCompleted = profileSetupCompleted;
+  }
 
   // Only update password if provided (will be hashed by pre-save hook)
   if (password) {
