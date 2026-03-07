@@ -4,6 +4,8 @@ const Message = require("../models/message_model");
 const mongoose = require("mongoose");
 const path = require("path");
 const fs = require("fs");
+const crypto = require("crypto");
+const nodemailer = require("nodemailer");
 
 // @desc    Create a new student
 // @route   POST /api/students
@@ -83,6 +85,117 @@ exports.loginUser = asyncHandler(async (req, res, next) => {
     data: userResponse,
   });
 }); 
+
+// @desc    Send forgot-password OTP to email
+// @route   POST /api/users/forgot-password/send-otp
+// @access  Public
+exports.sendForgotPasswordOtp = asyncHandler(async (req, res) => {
+  const { email } = req.body || {};
+
+  if (!email) {
+    return res.status(400).json({ message: "Email is required" });
+  }
+
+  const smtpHost = process.env.SMTP_HOST || "smtp.gmail.com";
+  const smtpPort = Number(process.env.SMTP_PORT) || 587;
+  const smtpEmail = process.env.SMTP_EMAIL;
+  const smtpPass = process.env.SMTP_PASS;
+  const smtpFromName = process.env.SMTP_FROM_NAME || "Match Aura";
+
+  if (!smtpEmail || !smtpPass) {
+    return res.status(500).json({
+      message: "Email service is not configured (SMTP_EMAIL / SMTP_PASS)",
+    });
+  }
+
+  const user = await User.findOne({ email }).select("+passwordResetOtp +passwordResetOtpExpire");
+  if (!user) {
+    // Don't reveal whether email exists.
+    return res.status(200).json({
+      success: true,
+      message: "If this email exists, an OTP has been sent",
+    });
+  }
+
+  const otp = user.generatePasswordResetOtp();
+  await user.save({ validateBeforeSave: false });
+
+  const transporter = nodemailer.createTransport({
+    host: smtpHost,
+    port: smtpPort,
+    secure: false,
+    auth: {
+      user: smtpEmail,
+      pass: smtpPass,
+    },
+  });
+
+  try {
+    await transporter.sendMail({
+      from: `"${smtpFromName}" <${smtpEmail}>`,
+      to: email,
+      subject: "Match Aura Password Reset OTP",
+      text: `Your OTP is ${otp}. It will expire in 10 minutes.`,
+      html: `<p>Your OTP is <b>${otp}</b>.</p><p>It will expire in 10 minutes.</p>`,
+    });
+  } catch (mailError) {
+    return res.status(500).json({
+      message:
+        "Failed to send OTP email. Check SMTP_EMAIL/SMTP_PASS (Gmail App Password).",
+      error: mailError?.message || "SMTP error",
+    });
+  }
+
+  res.status(200).json({
+    success: true,
+    message: "OTP sent to your email",
+  });
+});
+
+// @desc    Verify OTP and reset password
+// @route   POST /api/users/forgot-password/verify-otp
+// @access  Public
+exports.verifyForgotPasswordOtp = asyncHandler(async (req, res) => {
+  const { email, otp, newPassword, confirmPassword } = req.body || {};
+
+  if (!email || !otp || !newPassword || !confirmPassword) {
+    return res.status(400).json({
+      message: "Email, OTP, new password and confirm password are required",
+    });
+  }
+
+  if (newPassword !== confirmPassword) {
+    return res.status(400).json({ message: "Passwords do not match" });
+  }
+
+  if (String(newPassword).length < 6) {
+    return res
+      .status(400)
+      .json({ message: "Password must be at least 6 characters" });
+  }
+
+  const hashedOtp = crypto.createHash("sha256").update(String(otp)).digest("hex");
+
+  const user = await User.findOne({
+    email,
+    passwordResetOtp: hashedOtp,
+    passwordResetOtpExpire: { $gt: Date.now() },
+  }).select("+password +passwordResetOtp +passwordResetOtpExpire");
+
+  if (!user) {
+    return res.status(400).json({ message: "Invalid or expired OTP" });
+  }
+
+  user.password = newPassword;
+  user.passwordResetOtp = null;
+  user.passwordResetOtpExpire = null;
+  await user.save();
+
+  res.status(200).json({
+    success: true,
+    message: "Password reset successfully",
+  });
+});
 
 // @desc    Get all students
 // @route   GET /api/students

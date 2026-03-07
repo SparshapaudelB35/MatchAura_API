@@ -10,6 +10,8 @@ const {
   updateUser,
   deleteUser,
   loginUser,
+  sendForgotPasswordOtp,
+  verifyForgotPasswordOtp,
   uploadProfilePicture,
   likeUser,
   passUser,
@@ -23,6 +25,8 @@ const {
 
 router.post("/upload",protect, upload.uploadImage.single("profilePicture"), uploadProfilePicture);
 
+router.post("/forgot-password/send-otp", sendForgotPasswordOtp);
+router.post("/forgot-password/verify-otp", verifyForgotPasswordOtp);
 router.post("/signup", createUser);
 router.get("/", protect, getAllUsers); // Protected - prevents user enumeration
 router.get("/me/likes", protect, getMyLikes);

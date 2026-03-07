@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
+const crypto = require("crypto");
 
 const userSchema = new mongoose.Schema({
   name: {
@@ -85,6 +86,16 @@ const userSchema = new mongoose.Schema({
     type: Boolean,
     default: false,
   },
+  passwordResetOtp: {
+    type: String,
+    select: false,
+    default: null,
+  },
+  passwordResetOtpExpire: {
+    type: Date,
+    select: false,
+    default: null,
+  },
   createdAt: {
     type: Date,
     default: Date.now,
@@ -110,6 +121,14 @@ userSchema.methods.getSignedJwtToken = function () {
 // Match user entered password to hashed password in database
 userSchema.methods.matchPassword = async function (enteredPassword) {
   return await bcrypt.compare(enteredPassword, this.password);
+};
+
+// Generate and store a hashed password reset OTP (10 min expiry)
+userSchema.methods.generatePasswordResetOtp = function () {
+  const otp = Math.floor(100000 + Math.random() * 900000).toString();
+  this.passwordResetOtp = crypto.createHash("sha256").update(otp).digest("hex");
+  this.passwordResetOtpExpire = Date.now() + 10 * 60 * 1000;
+  return otp;
 };
 
 module.exports = mongoose.model("User", userSchema);
